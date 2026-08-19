@@ -20,7 +20,8 @@ Usage
 
 ::
 
-    list2stl.list2stl(image3d, maxcolors, result_file_name, threshold)
+    from list2mesh import list2stl
+    list2stl(image3d, maxcolors, result_file_name, threshold, exact)
 
 where:
 
@@ -29,15 +30,16 @@ where:
   255 for 8 bit and 65535 for 16 bit input;
 - ``result_file_name``: name of STL file to export;
 - ``threshold``: local contrast threshold (maximal difference
-  in 2x2 pixels area), above which geometry switch from №3 to №1.
+  in 2x2 pixels area), above which geometry switch from №3 to №1;
+- ``exact``: default ``False`` use reasonable output precision, while
+  ``True`` simply dumps all the digits Python calculated regardless
+  of their actual significance and meaning.
 
 References
 ----------
 
 1. `Cătălin IANCU et al.`_, From CAD model to 3D print via “STL” file format.
-
 2. `Marshall Burns, Automated Fabrication, Section 6.5`_.
-
 3. `STL`_ (STereoLithography) File Format, ASCII. Sustainability of Digital Formats: Planning for Library of Congress Collections.
 
 .. _Cătălin IANCU et al.: https://www.utgjiu.ro/rev_mec/mecanica/pdf/2010-01/13_Catalin%20Iancu.pdf
@@ -61,14 +63,14 @@ img2mesh Git repositories: `img2mesh@Github`_, `img2mesh@Gitflic`_.
 
 # History
 # -------
-# 1.0.0.0   Initial production release 14 Apr 2024.
-# 1.9.1.0   Multiple changes 1 Sep 2024.
+# 1.0.0.0       Initial production release 14 Apr 2024.
+# 1.9.1.0       Multiple changes 1 Sep 2024.
 #   Versioning set to MAINVERSION.MONTH_since_beginning_of_2024.DAY.subversion
-# 1.13.4.0  Rewritten from standalone img2stl to module list2stl.
-# 3.14.16.1 Mesh geometry completely changed to ver. 3.
-# 3.18.22.2 Normals improved. Fixed confluent triangles along sides.
-# 3.19.8.1  Clipping zero or transparent pixels.
-# 3.20.1.9  Since pyramid top is exactly in the middle,
+# 1.13.4.0      Rewritten from standalone img2stl to module list2stl.
+# 3.14.16.1     Mesh geometry completely changed to ver. 3.
+# 3.18.22.2     Normals improved. Fixed confluent triangles along sides.
+# 3.19.8.1      Clipping zero or transparent pixels.
+# 3.20.1.9      Since pyramid top is exactly in the middle,
 #   interpolation replaced with average to speed things up.
 # 3.21.19.19    New mesh geometry ver. 3+, combining ver. 3 and ver. 1,
 #   depending on neighbour differences threshold.
@@ -76,21 +78,26 @@ img2mesh Git repositories: `img2mesh@Github`_, `img2mesh@Gitflic`_.
 # 3.23.13.13    All docstrings go to ReST.
 # 3.26.10.10    Pixel reading scheme changed.
 # 3.27.7.9      Bug with 3-4-0 / 4-1-0 fixed.
-# 4.28.1.8  Geometry №4 with clearer rendering and less artifacts.
+# 4.28.1.8      Geometry №4 with clearer rendering and less artifacts.
+# 4.31.17.11    Separate precision for x, y and z.
+#   Default threshold changed, based on usage experience.
+# 4.32.28.18    Option "exact" added for output either formatted
+#   reasonable precision values or all digits as to sys.float_info.dig.
 
 __author__ = 'Ilya Razmanov'
 __copyright__ = '(c) 2024-2026 Ilya Razmanov'
 __credits__ = 'Ilya Razmanov'
 __license__ = 'unlicense'
-__version__ = '4.28.1.8'
+__version__ = '4.32.28.18'  # 28 Aug 2026
 __maintainer__ = 'Ilya Razmanov'
 __email__ = 'ilyarazmanov@gmail.com'
 __status__ = 'Production'
 
 from math import sqrt
+from sys import float_info
 
 
-def list2stl(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str, threshold: float = 0.05) -> None:
+def list2stl(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str, threshold: float = 0.03, exact: bool = False) -> None:
     """Convert image (nested list) to ASCII STL triangle mesh file.
 
     :param image3d: image as list of lists of lists of int channel values;
@@ -100,7 +107,9 @@ def list2stl(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
     :param str resultfilename: name of ASCII STL file to export;
     :param float threshold: local contrast threshold (maximal brightness
         difference in 2x2 pixels area), above which geometry switch
-        from smooth №3 to sharp №1.
+        from smooth №3 to sharp №1;
+    :param bool exact: whether to output all the digits Python may provide, or
+        use reasonable output precision.
 
     """
 
@@ -111,7 +120,7 @@ def list2stl(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
         ║ src functions ║
         ╚═══════════════╝ """
 
-    def _pixel(x: int | float, y: int | float) -> list[int | float]:
+    def _pixel(x: float, y: float) -> list[float]:
         """Getting whole pixel from image list, force repeat edge
         instead of out of range. Returns list[channel,] for pixel(x, y).
 
@@ -122,7 +131,7 @@ def list2stl(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
         pixelvalue = image3d[cy][cx]
         return pixelvalue
 
-    def _src_lum(x: int | float, y: int | float) -> float:
+    def _src_lum(x: float, y: float) -> float:
         """Returns brightness of pixel(x, y), multiplied by opacity if exists, normalized to 0..1 range."""
 
         # ↓ Block against glueing zero corners of tops to their projection to bottoms,
@@ -180,12 +189,18 @@ def list2stl(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
         length = sqrt((nx * nx) + (ny * ny) + (nz * nz))
         # ↑ Pythagoras, in a good sense of this word
 
-        return f'{nx / length:.{PRECISION}} {ny / length:.{PRECISION}} {nz / length:.{PRECISION}}'
+        return f'{nx / length:.{max(PRECISION_X, PRECISION_Y, PRECISION_Z)}} {ny / length:.{max(PRECISION_X, PRECISION_Y, PRECISION_Z)}} {nz / length:.{max(PRECISION_X, PRECISION_Y, PRECISION_Z)}}'
         # ↑ Output as space separated string since it's the simplest format for further use
 
     """ ╔══════════════════╗
         ║ Writing STL file ║
         ╚══════════════════╝ """
+
+    # ↓ Float output precision. According to Ref. [2] should be single.
+    if exact:
+        PRECISION_X = PRECISION_Y = PRECISION_Z = f'{float_info.dig}f'
+    else:
+        PRECISION_X = PRECISION_Y = PRECISION_Z = '6e'
 
     # ↓ Global positioning and scaling to tweak.
     #   Offset supposed to make everyone feeling positive, rescale supposed to scale anything
@@ -200,9 +215,6 @@ def list2stl(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
     def _y_out(y: int, shift: float) -> float:
         """Recalculate source y to result y."""
         return XY_RESCALE * (y + shift + Y_OFFSET)
-
-    # ↓ Float output precision. Set single according to  Ref. [2]
-    PRECISION = '6e'
 
     """ ╒════════════════════════════════════════════════════╕
         │ Mesh. STL header will be added during file writing │
@@ -238,9 +250,9 @@ def list2stl(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
                             [
                                 f'  facet normal {_normal(_x_out(x, 0), _y_out(y, 0), v1, _x_out(x, 1), _y_out(y, 0), v2, _x_out(x, 0), _y_out(y, 1), v4)}\n',
                                 '    outer loop\n',
-                                f'      vertex {_x_out(x, 0):.{PRECISION}} {_y_out(y, 0):.{PRECISION}} {v1:.{PRECISION}}\n',
-                                f'      vertex {_x_out(x, 1):.{PRECISION}} {_y_out(y, 0):.{PRECISION}} {v2:.{PRECISION}}\n',
-                                f'      vertex {_x_out(x, 0):.{PRECISION}} {_y_out(y, 1):.{PRECISION}} {v4:.{PRECISION}}\n',
+                                f'      vertex {_x_out(x, 0):.{PRECISION_X}} {_y_out(y, 0):.{PRECISION_Y}} {v1:.{PRECISION_Z}}\n',
+                                f'      vertex {_x_out(x, 1):.{PRECISION_X}} {_y_out(y, 0):.{PRECISION_Y}} {v2:.{PRECISION_Z}}\n',
+                                f'      vertex {_x_out(x, 0):.{PRECISION_X}} {_y_out(y, 1):.{PRECISION_Y}} {v4:.{PRECISION_Z}}\n',
                                 '    endloop\n',
                                 '  endfacet\n',
                             ]
@@ -250,9 +262,9 @@ def list2stl(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
                             [
                                 '  facet normal 0 0 -1\n',
                                 '    outer loop\n',
-                                f'      vertex {_x_out(x, 1):.{PRECISION}} {_y_out(y, 0):.{PRECISION}} {0:.{PRECISION}}\n',
-                                f'      vertex {_x_out(x, 0):.{PRECISION}} {_y_out(y, 0):.{PRECISION}} {0:.{PRECISION}}\n',
-                                f'      vertex {_x_out(x, 0):.{PRECISION}} {_y_out(y, 1):.{PRECISION}} {0:.{PRECISION}}\n',
+                                f'      vertex {_x_out(x, 1):.{PRECISION_X}} {_y_out(y, 0):.{PRECISION_Y}} {0:.{PRECISION_Z}}\n',
+                                f'      vertex {_x_out(x, 0):.{PRECISION_X}} {_y_out(y, 0):.{PRECISION_Y}} {0:.{PRECISION_Z}}\n',
+                                f'      vertex {_x_out(x, 0):.{PRECISION_X}} {_y_out(y, 1):.{PRECISION_Y}} {0:.{PRECISION_Z}}\n',
                                 '    endloop\n',
                                 '  endfacet\n',
                             ]
@@ -263,9 +275,9 @@ def list2stl(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
                             [
                                 f'  facet normal {_normal(_x_out(x, 1), _y_out(y, 0), v2, _x_out(x, 1), _y_out(y, 1), v3, _x_out(x, 0), _y_out(y, 1), v4)}\n',
                                 '    outer loop\n',
-                                f'      vertex {_x_out(x, 1):.{PRECISION}} {_y_out(y, 0):.{PRECISION}} {v2:.{PRECISION}}\n',
-                                f'      vertex {_x_out(x, 1):.{PRECISION}} {_y_out(y, 1):.{PRECISION}} {v3:.{PRECISION}}\n',
-                                f'      vertex {_x_out(x, 0):.{PRECISION}} {_y_out(y, 1):.{PRECISION}} {v4:.{PRECISION}}\n',
+                                f'      vertex {_x_out(x, 1):.{PRECISION_X}} {_y_out(y, 0):.{PRECISION_Y}} {v2:.{PRECISION_Z}}\n',
+                                f'      vertex {_x_out(x, 1):.{PRECISION_X}} {_y_out(y, 1):.{PRECISION_Y}} {v3:.{PRECISION_Z}}\n',
+                                f'      vertex {_x_out(x, 0):.{PRECISION_X}} {_y_out(y, 1):.{PRECISION_Y}} {v4:.{PRECISION_Z}}\n',
                                 '    endloop\n',
                                 '  endfacet\n',
                             ]
@@ -275,9 +287,9 @@ def list2stl(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
                             [
                                 '  facet normal 0 0 -1\n',
                                 '    outer loop\n',
-                                f'      vertex {_x_out(x, 1):.{PRECISION}} {_y_out(y, 0):.{PRECISION}} {0:.{PRECISION}}\n',
-                                f'      vertex {_x_out(x, 0):.{PRECISION}} {_y_out(y, 1):.{PRECISION}} {0:.{PRECISION}}\n',
-                                f'      vertex {_x_out(x, 1):.{PRECISION}} {_y_out(y, 1):.{PRECISION}} {0:.{PRECISION}}\n',
+                                f'      vertex {_x_out(x, 1):.{PRECISION_X}} {_y_out(y, 0):.{PRECISION_Y}} {0:.{PRECISION_Z}}\n',
+                                f'      vertex {_x_out(x, 0):.{PRECISION_X}} {_y_out(y, 1):.{PRECISION_Y}} {0:.{PRECISION_Z}}\n',
+                                f'      vertex {_x_out(x, 1):.{PRECISION_X}} {_y_out(y, 1):.{PRECISION_Y}} {0:.{PRECISION_Z}}\n',
                                 '    endloop\n',
                                 '  endfacet\n',
                             ]
@@ -290,9 +302,9 @@ def list2stl(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
                             [
                                 f'  facet normal {_normal(_x_out(x, 0), _y_out(y, 0), v1, _x_out(x, 1), _y_out(y, 0), v2, _x_out(x, 1), _y_out(y, 1), v3)}\n',
                                 '    outer loop\n',
-                                f'      vertex {_x_out(x, 0):.{PRECISION}} {_y_out(y, 0):.{PRECISION}} {v1:.{PRECISION}}\n',
-                                f'      vertex {_x_out(x, 1):.{PRECISION}} {_y_out(y, 0):.{PRECISION}} {v2:.{PRECISION}}\n',
-                                f'      vertex {_x_out(x, 1):.{PRECISION}} {_y_out(y, 1):.{PRECISION}} {v3:.{PRECISION}}\n',
+                                f'      vertex {_x_out(x, 0):.{PRECISION_X}} {_y_out(y, 0):.{PRECISION_Y}} {v1:.{PRECISION_Z}}\n',
+                                f'      vertex {_x_out(x, 1):.{PRECISION_X}} {_y_out(y, 0):.{PRECISION_Y}} {v2:.{PRECISION_Z}}\n',
+                                f'      vertex {_x_out(x, 1):.{PRECISION_X}} {_y_out(y, 1):.{PRECISION_Y}} {v3:.{PRECISION_Z}}\n',
                                 '    endloop\n',
                                 '  endfacet\n',
                             ]
@@ -302,9 +314,9 @@ def list2stl(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
                             [
                                 '  facet normal 0 0 -1\n',
                                 '    outer loop\n',
-                                f'      vertex {_x_out(x, 1):.{PRECISION}} {_y_out(y, 0):.{PRECISION}} {0:.{PRECISION}}\n',
-                                f'      vertex {_x_out(x, 0):.{PRECISION}} {_y_out(y, 0):.{PRECISION}} {0:.{PRECISION}}\n',
-                                f'      vertex {_x_out(x, 1):.{PRECISION}} {_y_out(y, 1):.{PRECISION}} {0:.{PRECISION}}\n',
+                                f'      vertex {_x_out(x, 1):.{PRECISION_X}} {_y_out(y, 0):.{PRECISION_Y}} {0:.{PRECISION_Z}}\n',
+                                f'      vertex {_x_out(x, 0):.{PRECISION_X}} {_y_out(y, 0):.{PRECISION_Y}} {0:.{PRECISION_Z}}\n',
+                                f'      vertex {_x_out(x, 1):.{PRECISION_X}} {_y_out(y, 1):.{PRECISION_Y}} {0:.{PRECISION_Z}}\n',
                                 '    endloop\n',
                                 '  endfacet\n',
                             ]
@@ -315,9 +327,9 @@ def list2stl(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
                             [
                                 f'  facet normal {_normal(_x_out(x, 0), _y_out(y, 0), v1, _x_out(x, 1), _y_out(y, 1), v3, _x_out(x, 0), _y_out(y, 1), v4)}\n',
                                 '    outer loop\n',
-                                f'      vertex {_x_out(x, 0):.{PRECISION}} {_y_out(y, 0):.{PRECISION}} {v1:.{PRECISION}}\n',
-                                f'      vertex {_x_out(x, 1):.{PRECISION}} {_y_out(y, 1):.{PRECISION}} {v3:.{PRECISION}}\n',
-                                f'      vertex {_x_out(x, 0):.{PRECISION}} {_y_out(y, 1):.{PRECISION}} {v4:.{PRECISION}}\n',
+                                f'      vertex {_x_out(x, 0):.{PRECISION_X}} {_y_out(y, 0):.{PRECISION_Y}} {v1:.{PRECISION_Z}}\n',
+                                f'      vertex {_x_out(x, 1):.{PRECISION_X}} {_y_out(y, 1):.{PRECISION_Y}} {v3:.{PRECISION_Z}}\n',
+                                f'      vertex {_x_out(x, 0):.{PRECISION_X}} {_y_out(y, 1):.{PRECISION_Y}} {v4:.{PRECISION_Z}}\n',
                                 '    endloop\n',
                                 '  endfacet\n',
                             ]
@@ -327,9 +339,9 @@ def list2stl(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
                             [
                                 '  facet normal 0 0 -1\n',
                                 '    outer loop\n',
-                                f'      vertex {_x_out(x, 0):.{PRECISION}} {_y_out(y, 0):.{PRECISION}} {0:.{PRECISION}}\n',
-                                f'      vertex {_x_out(x, 0):.{PRECISION}} {_y_out(y, 1):.{PRECISION}} {0:.{PRECISION}}\n',
-                                f'      vertex {_x_out(x, 1):.{PRECISION}} {_y_out(y, 1):.{PRECISION}} {0:.{PRECISION}}\n',
+                                f'      vertex {_x_out(x, 0):.{PRECISION_X}} {_y_out(y, 0):.{PRECISION_Y}} {0:.{PRECISION_Z}}\n',
+                                f'      vertex {_x_out(x, 0):.{PRECISION_X}} {_y_out(y, 1):.{PRECISION_Y}} {0:.{PRECISION_Z}}\n',
+                                f'      vertex {_x_out(x, 1):.{PRECISION_X}} {_y_out(y, 1):.{PRECISION_Y}} {0:.{PRECISION_Z}}\n',
                                 '    endloop\n',
                                 '  endfacet\n',
                             ]
@@ -344,9 +356,9 @@ def list2stl(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
                         [
                             f'  facet normal {_normal(_x_out(x, 0), _y_out(y, 0), v1, _x_out(x, 1), _y_out(y, 0), v2, _x_out(x, 0.5), _y_out(y, 0.5), v0)}\n',
                             '    outer loop\n',
-                            f'      vertex {_x_out(x, 0):.{PRECISION}} {_y_out(y, 0):.{PRECISION}} {v1:.{PRECISION}}\n',
-                            f'      vertex {_x_out(x, 1):.{PRECISION}} {_y_out(y, 0):.{PRECISION}} {v2:.{PRECISION}}\n',
-                            f'      vertex {_x_out(x, 0.5):.{PRECISION}} {_y_out(y, 0.5):.{PRECISION}} {v0:.{PRECISION}}\n',
+                            f'      vertex {_x_out(x, 0):.{PRECISION_X}} {_y_out(y, 0):.{PRECISION_Y}} {v1:.{PRECISION_Z}}\n',
+                            f'      vertex {_x_out(x, 1):.{PRECISION_X}} {_y_out(y, 0):.{PRECISION_Y}} {v2:.{PRECISION_Z}}\n',
+                            f'      vertex {_x_out(x, 0.5):.{PRECISION_X}} {_y_out(y, 0.5):.{PRECISION_Y}} {v0:.{PRECISION_Z}}\n',
                             '    endloop\n',
                             '  endfacet\n',
                         ]
@@ -356,9 +368,9 @@ def list2stl(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
                         [
                             '  facet normal 0 0 -1\n',
                             '    outer loop\n',
-                            f'      vertex {_x_out(x, 1):.{PRECISION}} {_y_out(y, 0):.{PRECISION}} {0:.{PRECISION}}\n',
-                            f'      vertex {_x_out(x, 0):.{PRECISION}} {_y_out(y, 0):.{PRECISION}} {0:.{PRECISION}}\n',
-                            f'      vertex {_x_out(x, 0.5):.{PRECISION}} {_y_out(y, 0.5):.{PRECISION}} {0:.{PRECISION}}\n',
+                            f'      vertex {_x_out(x, 1):.{PRECISION_X}} {_y_out(y, 0):.{PRECISION_Y}} {0:.{PRECISION_Z}}\n',
+                            f'      vertex {_x_out(x, 0):.{PRECISION_X}} {_y_out(y, 0):.{PRECISION_Y}} {0:.{PRECISION_Z}}\n',
+                            f'      vertex {_x_out(x, 0.5):.{PRECISION_X}} {_y_out(y, 0.5):.{PRECISION_Y}} {0:.{PRECISION_Z}}\n',
                             '    endloop\n',
                             '  endfacet\n',
                         ]
@@ -369,9 +381,9 @@ def list2stl(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
                         [
                             f'  facet normal {_normal(_x_out(x, 1), _y_out(y, 0), v2, _x_out(x, 1), _y_out(y, 1), v3, _x_out(x, 0.5), _y_out(y, 0.5), v0)}\n',
                             '    outer loop\n',
-                            f'      vertex {_x_out(x, 1):.{PRECISION}} {_y_out(y, 0):.{PRECISION}} {v2:.{PRECISION}}\n',
-                            f'      vertex {_x_out(x, 1):.{PRECISION}} {_y_out(y, 1):.{PRECISION}} {v3:.{PRECISION}}\n',
-                            f'      vertex {_x_out(x, 0.5):.{PRECISION}} {_y_out(y, 0.5):.{PRECISION}} {v0:.{PRECISION}}\n',
+                            f'      vertex {_x_out(x, 1):.{PRECISION_X}} {_y_out(y, 0):.{PRECISION_Y}} {v2:.{PRECISION_Z}}\n',
+                            f'      vertex {_x_out(x, 1):.{PRECISION_X}} {_y_out(y, 1):.{PRECISION_Y}} {v3:.{PRECISION_Z}}\n',
+                            f'      vertex {_x_out(x, 0.5):.{PRECISION_X}} {_y_out(y, 0.5):.{PRECISION_Y}} {v0:.{PRECISION_Z}}\n',
                             '    endloop\n',
                             '  endfacet\n',
                         ]
@@ -381,9 +393,9 @@ def list2stl(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
                         [
                             '  facet normal 0 0 -1\n',
                             '    outer loop\n',
-                            f'      vertex {_x_out(x, 1):.{PRECISION}} {_y_out(y, 1):.{PRECISION}} {0:.{PRECISION}}\n',
-                            f'      vertex {_x_out(x, 1):.{PRECISION}} {_y_out(y, 0):.{PRECISION}} {0:.{PRECISION}}\n',
-                            f'      vertex {_x_out(x, 0.5):.{PRECISION}} {_y_out(y, 0.5):.{PRECISION}} {0:.{PRECISION}}\n',
+                            f'      vertex {_x_out(x, 1):.{PRECISION_X}} {_y_out(y, 1):.{PRECISION_Y}} {0:.{PRECISION_Z}}\n',
+                            f'      vertex {_x_out(x, 1):.{PRECISION_X}} {_y_out(y, 0):.{PRECISION_Y}} {0:.{PRECISION_Z}}\n',
+                            f'      vertex {_x_out(x, 0.5):.{PRECISION_X}} {_y_out(y, 0.5):.{PRECISION_Y}} {0:.{PRECISION_Z}}\n',
                             '    endloop\n',
                             '  endfacet\n',
                         ]
@@ -394,9 +406,9 @@ def list2stl(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
                         [
                             f'  facet normal {_normal(_x_out(x, 1), _y_out(y, 1), v3, _x_out(x, 0), _y_out(y, 1), v4, _x_out(x, 0.5), _y_out(y, 0.5), v0)}\n',
                             '    outer loop\n',
-                            f'      vertex {_x_out(x, 1):.{PRECISION}} {_y_out(y, 1):.{PRECISION}} {v3:.{PRECISION}}\n',
-                            f'      vertex {_x_out(x, 0):.{PRECISION}} {_y_out(y, 1):.{PRECISION}} {v4:.{PRECISION}}\n',
-                            f'      vertex {_x_out(x, 0.5):.{PRECISION}} {_y_out(y, 0.5):.{PRECISION}} {v0:.{PRECISION}}\n',
+                            f'      vertex {_x_out(x, 1):.{PRECISION_X}} {_y_out(y, 1):.{PRECISION_Y}} {v3:.{PRECISION_Z}}\n',
+                            f'      vertex {_x_out(x, 0):.{PRECISION_X}} {_y_out(y, 1):.{PRECISION_Y}} {v4:.{PRECISION_Z}}\n',
+                            f'      vertex {_x_out(x, 0.5):.{PRECISION_X}} {_y_out(y, 0.5):.{PRECISION_Y}} {v0:.{PRECISION_Z}}\n',
                             '    endloop\n',
                             '  endfacet\n',
                         ]
@@ -406,9 +418,9 @@ def list2stl(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
                         [
                             '  facet normal 0 0 -1\n',
                             '    outer loop\n',
-                            f'      vertex {_x_out(x, 0):.{PRECISION}} {_y_out(y, 1):.{PRECISION}} {0:.{PRECISION}}\n',
-                            f'      vertex {_x_out(x, 1):.{PRECISION}} {_y_out(y, 1):.{PRECISION}} {0:.{PRECISION}}\n',
-                            f'      vertex {_x_out(x, 0.5):.{PRECISION}} {_y_out(y, 0.5):.{PRECISION}} {0:.{PRECISION}}\n',
+                            f'      vertex {_x_out(x, 0):.{PRECISION_X}} {_y_out(y, 1):.{PRECISION_Y}} {0:.{PRECISION_Z}}\n',
+                            f'      vertex {_x_out(x, 1):.{PRECISION_X}} {_y_out(y, 1):.{PRECISION_Y}} {0:.{PRECISION_Z}}\n',
+                            f'      vertex {_x_out(x, 0.5):.{PRECISION_X}} {_y_out(y, 0.5):.{PRECISION_Y}} {0:.{PRECISION_Z}}\n',
                             '    endloop\n',
                             '  endfacet\n',
                         ]
@@ -419,9 +431,9 @@ def list2stl(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
                         [
                             f'  facet normal {_normal(_x_out(x, 0), _y_out(y, 1), v4, _x_out(x, 0), _y_out(y, 0), v1, _x_out(x, 0.5), _y_out(y, 0.5), v0)}\n',
                             '    outer loop\n',
-                            f'      vertex {_x_out(x, 0):.{PRECISION}} {_y_out(y, 1):.{PRECISION}} {v4:.{PRECISION}}\n',
-                            f'      vertex {_x_out(x, 0):.{PRECISION}} {_y_out(y, 0):.{PRECISION}} {v1:.{PRECISION}}\n',
-                            f'      vertex {_x_out(x, 0.5):.{PRECISION}} {_y_out(y, 0.5):.{PRECISION}} {v0:.{PRECISION}}\n',
+                            f'      vertex {_x_out(x, 0):.{PRECISION_X}} {_y_out(y, 1):.{PRECISION_Y}} {v4:.{PRECISION_Z}}\n',
+                            f'      vertex {_x_out(x, 0):.{PRECISION_X}} {_y_out(y, 0):.{PRECISION_Y}} {v1:.{PRECISION_Z}}\n',
+                            f'      vertex {_x_out(x, 0.5):.{PRECISION_X}} {_y_out(y, 0.5):.{PRECISION_Y}} {v0:.{PRECISION_Z}}\n',
                             '    endloop\n',
                             '  endfacet\n',
                         ]
@@ -431,9 +443,9 @@ def list2stl(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
                         [
                             '  facet normal 0 0 -1\n',
                             '    outer loop\n',
-                            f'      vertex {_x_out(x, 0):.{PRECISION}} {_y_out(y, 0):.{PRECISION}} {0:.{PRECISION}}\n',
-                            f'      vertex {_x_out(x, 0):.{PRECISION}} {_y_out(y, 1):.{PRECISION}} {0:.{PRECISION}}\n',
-                            f'      vertex {_x_out(x, 0.5):.{PRECISION}} {_y_out(y, 0.5):.{PRECISION}} {0:.{PRECISION}}\n',
+                            f'      vertex {_x_out(x, 0):.{PRECISION_X}} {_y_out(y, 0):.{PRECISION_Y}} {0:.{PRECISION_Z}}\n',
+                            f'      vertex {_x_out(x, 0):.{PRECISION_X}} {_y_out(y, 1):.{PRECISION_Y}} {0:.{PRECISION_Z}}\n',
+                            f'      vertex {_x_out(x, 0.5):.{PRECISION_X}} {_y_out(y, 0.5):.{PRECISION_Y}} {0:.{PRECISION_Z}}\n',
                             '    endloop\n',
                             '  endfacet\n',
                         ]
@@ -447,9 +459,9 @@ def list2stl(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
                         [
                             '  facet normal -1 0 0\n',
                             '    outer loop\n',  # 1 - down 1b - 4b
-                            f'      vertex {_x_out(x, 0):.{PRECISION}} {_y_out(y, 0):.{PRECISION}} {0:.{PRECISION}}\n',
-                            f'      vertex {_x_out(x, 0):.{PRECISION}} {_y_out(y, 0):.{PRECISION}} {v1:.{PRECISION}}\n',
-                            f'      vertex {_x_out(x, 0):.{PRECISION}} {_y_out(y, 1):.{PRECISION}} {0:.{PRECISION}}\n',
+                            f'      vertex {_x_out(x, 0):.{PRECISION_X}} {_y_out(y, 0):.{PRECISION_Y}} {0:.{PRECISION_Z}}\n',
+                            f'      vertex {_x_out(x, 0):.{PRECISION_X}} {_y_out(y, 0):.{PRECISION_Y}} {v1:.{PRECISION_Z}}\n',
+                            f'      vertex {_x_out(x, 0):.{PRECISION_X}} {_y_out(y, 1):.{PRECISION_Y}} {0:.{PRECISION_Z}}\n',
                             '    endloop\n',
                             '  endfacet\n',
                         ]
@@ -459,9 +471,9 @@ def list2stl(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
                         [
                             '  facet normal -1 0 0\n',
                             '    outer loop\n',  # 4b - up 4 - 1
-                            f'      vertex {_x_out(x, 0):.{PRECISION}} {_y_out(y, 1):.{PRECISION}} {v4:.{PRECISION}}\n',
-                            f'      vertex {_x_out(x, 0):.{PRECISION}} {_y_out(y, 1):.{PRECISION}} {0:.{PRECISION}}\n',
-                            f'      vertex {_x_out(x, 0):.{PRECISION}} {_y_out(y, 0):.{PRECISION}} {v1:.{PRECISION}}\n',
+                            f'      vertex {_x_out(x, 0):.{PRECISION_X}} {_y_out(y, 1):.{PRECISION_Y}} {v4:.{PRECISION_Z}}\n',
+                            f'      vertex {_x_out(x, 0):.{PRECISION_X}} {_y_out(y, 1):.{PRECISION_Y}} {0:.{PRECISION_Z}}\n',
+                            f'      vertex {_x_out(x, 0):.{PRECISION_X}} {_y_out(y, 0):.{PRECISION_Y}} {v1:.{PRECISION_Z}}\n',
                             '    endloop\n',
                             '  endfacet\n',
                         ]
@@ -475,9 +487,9 @@ def list2stl(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
                         [
                             '  facet normal 1 0 0\n',
                             '    outer loop\n',  # 3 - down 3b - 2b
-                            f'      vertex {_x_out(x, 1):.{PRECISION}} {_y_out(y, 1):.{PRECISION}} {0:.{PRECISION}}\n',
-                            f'      vertex {_x_out(x, 1):.{PRECISION}} {_y_out(y, 1):.{PRECISION}} {v3:.{PRECISION}}\n',
-                            f'      vertex {_x_out(x, 1):.{PRECISION}} {_y_out(y, 0):.{PRECISION}} {0:.{PRECISION}}\n',
+                            f'      vertex {_x_out(x, 1):.{PRECISION_X}} {_y_out(y, 1):.{PRECISION_Y}} {0:.{PRECISION_Z}}\n',
+                            f'      vertex {_x_out(x, 1):.{PRECISION_X}} {_y_out(y, 1):.{PRECISION_Y}} {v3:.{PRECISION_Z}}\n',
+                            f'      vertex {_x_out(x, 1):.{PRECISION_X}} {_y_out(y, 0):.{PRECISION_Y}} {0:.{PRECISION_Z}}\n',
                             '    endloop\n',
                             '  endfacet\n',
                         ]
@@ -487,9 +499,9 @@ def list2stl(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
                         [
                             '  facet normal 1 0 0\n',
                             '    outer loop\n',  # 2b - up 2 - 3
-                            f'      vertex {_x_out(x, 1):.{PRECISION}} {_y_out(y, 0):.{PRECISION}} {v2:.{PRECISION}}\n',
-                            f'      vertex {_x_out(x, 1):.{PRECISION}} {_y_out(y, 0):.{PRECISION}} {0:.{PRECISION}}\n',
-                            f'      vertex {_x_out(x, 1):.{PRECISION}} {_y_out(y, 1):.{PRECISION}} {v3:.{PRECISION}}\n',
+                            f'      vertex {_x_out(x, 1):.{PRECISION_X}} {_y_out(y, 0):.{PRECISION_Y}} {v2:.{PRECISION_Z}}\n',
+                            f'      vertex {_x_out(x, 1):.{PRECISION_X}} {_y_out(y, 0):.{PRECISION_Y}} {0:.{PRECISION_Z}}\n',
+                            f'      vertex {_x_out(x, 1):.{PRECISION_X}} {_y_out(y, 1):.{PRECISION_Y}} {v3:.{PRECISION_Z}}\n',
                             '    endloop\n',
                             '  endfacet\n',
                         ]
@@ -503,9 +515,9 @@ def list2stl(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
                         [
                             '  facet normal 0 -1 0\n',
                             '    outer loop\n',  # 2 - down 2b - 1b
-                            f'      vertex {_x_out(x, 1):.{PRECISION}} {_y_out(y, 0):.{PRECISION}} {0:.{PRECISION}}\n',
-                            f'      vertex {_x_out(x, 1):.{PRECISION}} {_y_out(y, 0):.{PRECISION}} {v2:.{PRECISION}}\n',
-                            f'      vertex {_x_out(x, 0):.{PRECISION}} {_y_out(y, 0):.{PRECISION}} {0:.{PRECISION}}\n',
+                            f'      vertex {_x_out(x, 1):.{PRECISION_X}} {_y_out(y, 0):.{PRECISION_Y}} {0:.{PRECISION_Z}}\n',
+                            f'      vertex {_x_out(x, 1):.{PRECISION_X}} {_y_out(y, 0):.{PRECISION_Y}} {v2:.{PRECISION_Z}}\n',
+                            f'      vertex {_x_out(x, 0):.{PRECISION_X}} {_y_out(y, 0):.{PRECISION_Y}} {0:.{PRECISION_Z}}\n',
                             '    endloop\n',
                             '  endfacet\n',
                         ]
@@ -515,9 +527,9 @@ def list2stl(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
                         [
                             '  facet normal 0 -1 0\n',
                             '    outer loop\n',  # 1b - 1 - 2
-                            f'      vertex {_x_out(x, 0):.{PRECISION}} {_y_out(y, 0):.{PRECISION}} {v1:.{PRECISION}}\n',
-                            f'      vertex {_x_out(x, 0):.{PRECISION}} {_y_out(y, 0):.{PRECISION}} {0:.{PRECISION}}\n',
-                            f'      vertex {_x_out(x, 1):.{PRECISION}} {_y_out(y, 0):.{PRECISION}} {v2:.{PRECISION}}\n',
+                            f'      vertex {_x_out(x, 0):.{PRECISION_X}} {_y_out(y, 0):.{PRECISION_Y}} {v1:.{PRECISION_Z}}\n',
+                            f'      vertex {_x_out(x, 0):.{PRECISION_X}} {_y_out(y, 0):.{PRECISION_Y}} {0:.{PRECISION_Z}}\n',
+                            f'      vertex {_x_out(x, 1):.{PRECISION_X}} {_y_out(y, 0):.{PRECISION_Y}} {v2:.{PRECISION_Z}}\n',
                             '    endloop\n',
                             '  endfacet\n',
                         ]
@@ -531,9 +543,9 @@ def list2stl(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
                         [
                             '  facet normal 0 1 0\n',
                             '    outer loop\n',  # 4 - down 4b - 3b
-                            f'      vertex {_x_out(x, 0):.{PRECISION}} {_y_out(y, 1):.{PRECISION}} {0:.{PRECISION}}\n',
-                            f'      vertex {_x_out(x, 0):.{PRECISION}} {_y_out(y, 1):.{PRECISION}} {v4:.{PRECISION}}\n',
-                            f'      vertex {_x_out(x, 1):.{PRECISION}} {_y_out(y, 1):.{PRECISION}} {0:.{PRECISION}}\n',
+                            f'      vertex {_x_out(x, 0):.{PRECISION_X}} {_y_out(y, 1):.{PRECISION_Y}} {0:.{PRECISION_Z}}\n',
+                            f'      vertex {_x_out(x, 0):.{PRECISION_X}} {_y_out(y, 1):.{PRECISION_Y}} {v4:.{PRECISION_Z}}\n',
+                            f'      vertex {_x_out(x, 1):.{PRECISION_X}} {_y_out(y, 1):.{PRECISION_Y}} {0:.{PRECISION_Z}}\n',
                             '    endloop\n',
                             '  endfacet\n',
                         ]
@@ -543,9 +555,9 @@ def list2stl(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
                         [
                             '  facet normal 0 1 0\n',
                             '    outer loop\n',  # 3b - up 3 - 4
-                            f'      vertex {_x_out(x, 1):.{PRECISION}} {_y_out(y, 1):.{PRECISION}} {v3:.{PRECISION}}\n',
-                            f'      vertex {_x_out(x, 1):.{PRECISION}} {_y_out(y, 1):.{PRECISION}} {0:.{PRECISION}}\n',
-                            f'      vertex {_x_out(x, 0):.{PRECISION}} {_y_out(y, 1):.{PRECISION}} {v4:.{PRECISION}}\n',
+                            f'      vertex {_x_out(x, 1):.{PRECISION_X}} {_y_out(y, 1):.{PRECISION_Y}} {v3:.{PRECISION_Z}}\n',
+                            f'      vertex {_x_out(x, 1):.{PRECISION_X}} {_y_out(y, 1):.{PRECISION_Y}} {0:.{PRECISION_Z}}\n',
+                            f'      vertex {_x_out(x, 0):.{PRECISION_X}} {_y_out(y, 1):.{PRECISION_Y}} {v4:.{PRECISION_Z}}\n',
                             '    endloop\n',
                             '  endfacet\n',
                         ]
@@ -561,15 +573,13 @@ def list2stl(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
     chunk_size = 700  # equal to 25 pyramids
     with open(resultfilename, 'w') as resultfile:
         resultfile.write('solid pryanik_nepechatnyj\n')  # STL file header
-        for i in range(0, len(bottoms), chunk_size):
+        for i in range(0, len(bottoms), chunk_size):  # noqa: FURB122
             resultfile.write(''.join(bottoms[i : i + chunk_size]))
         for i in range(0, len(sides), chunk_size):
             resultfile.write(''.join(sides[i : i + chunk_size]))
         for i in range(0, len(tops), chunk_size):
             resultfile.write(''.join(tops[i : i + chunk_size]))
         resultfile.write('endsolid pryanik_nepechatnyj')  # STL file closing
-
-    return None
 
 
 # ↓ Dummy stub for standalone execution attempt

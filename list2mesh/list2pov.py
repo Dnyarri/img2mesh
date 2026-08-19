@@ -21,7 +21,8 @@ Usage
 
 ::
 
-    list2pov.list2pov(image3d, maxcolors, result_file_name, threshold)
+    from list2mesh import list2pov
+    list2pov(image3d, maxcolors, result_file_name, threshold, exact)
 
 where:
 
@@ -30,7 +31,10 @@ where:
   255 for 8 bit and 65535 for 16 bit input;
 - ``result_file_name``: name of POV-Ray file to export;
 - ``threshold``: local contrast threshold (maximal difference
-  in 2x2 pixels area), above which geometry switch from №3 to №1.
+  in 2x2 pixels area), above which geometry is switched from №3 to №1;
+- ``exact``: default ``False`` use reasonable output precision, while
+  ``True`` simply dumps all the digits Python calculated regardless
+  of their actual significance and meaning.
 
 Reference
 ---------
@@ -56,21 +60,23 @@ img2mesh Git repositories: `img2mesh@Github`_, `img2mesh@Gitflic`_.
 
 # History:
 # --------
-# 0.0.1.0   Initial standalone img2mesh version with 2x2 folding mesh, Dec 2023.
-# 0.0.2.0   Switched to 1x4 pyramid mesh, Jan 2024.
-# 0.0.7.0   Standalone img2mesh stable.
-# 2.9.1.0   Total rewrite (1 Sep 2024) to remove all general transforms
+# 0.0.1.0       Initial standalone img2mesh version with 2x2 folding mesh,
+#               Dec 2023.
+# 0.0.2.0       Switched to 1x4 pyramid mesh, Jan 2024.
+# 0.0.7.0       Standalone img2mesh stable.
+# 2.9.1.0       Total rewrite (1 Sep 2024) to remove all general transforms
 #   from POV-Ray lead to rendering speed to increase more than expected.
 #   Internal brightness map transfer function added.
 #   Versioning set to MAINVERSION.MONTH_since_beginning_of_2024.DAY.subversion
-# 2.14.14.2 LAST RELEASE OF v2.
+# 2.14.14.2     LAST RELEASE OF v2.
 #   Rewritten from standalone img2pov to module list2pov.
 #   Exported file may be used both as scene and as include.
-#   Simplified mesh writing syntax with functions; intensity multiplication on opacity.
-# 3.14.15.1 Mesh geometry completely changed to ver. 3.
-# 3.19.8.1  Clipping zero or transparent pixels.
-# 3.20.1.9  Since pyramid top is exactly in the middle,
-# interpolation replaced with average to speed things up.
+#   Simplified mesh writing syntax with functions;
+#   intensity multiplication on opacity.
+# 3.14.15.1     Mesh geometry completely changed to ver. 3.
+# 3.19.8.1      Clipping zero or transparent pixels.
+# 3.20.1.9      Since pyramid top is exactly in the middle,
+#   interpolation replaced with average to speed things up.
 # 3.21.19.19    New mesh geometry ver. 3+, combining ver. 3 and ver. 1,
 #   depending on neighbour differences threshold.
 #   Threshold set ad hoc and needs more experiments.
@@ -79,21 +85,28 @@ img2mesh Git repositories: `img2mesh@Github`_, `img2mesh@Gitflic`_.
 # 3.27.10.10    Rewritten from condensed f-strings to sparse list
 #   in attempt to make it easier to edit further.
 #   Turned to per row output to increase buffer.
-# 4.28.1.8  Geometry №4 with clearer rendering and less artifacts.
+# 4.28.1.8      Geometry №4 based on №3+ above, with clearer rendering
+#   and less artifacts.
+# 4.31.17.11    Separate precision for x, y and z, helping to partially
+#   overcome POV-Ray glitches appearing when antialiasing set to "Jitter=Off".
+#   Default threshold changed, based on usage experience.
+# 4.32.28.18    Option "exact" added for output either formatted
+#   reasonable precision values or all digits as to sys.float_info.dig.
 
 __author__ = 'Ilya Razmanov'
 __copyright__ = '(c) 2023-2026 Ilya Razmanov'
 __credits__ = 'Ilya Razmanov'
 __license__ = 'unlicense'
-__version__ = '4.28.1.8'
+__version__ = '4.32.28.18'  # 28 Aug 2026
 __maintainer__ = 'Ilya Razmanov'
 __email__ = 'ilyarazmanov@gmail.com'
 __status__ = 'Production'
 
+from sys import float_info
 from time import strftime
 
 
-def list2pov(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str, threshold: float = 0.05) -> None:
+def list2pov(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str, threshold: float = 0.03, exact: bool = False) -> None:
     """Convert image (nested list) to POV-Ray triangle mesh file.
 
     :param image3d: image as list of lists of lists of int channel values;
@@ -103,7 +116,9 @@ def list2pov(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
     :param str resultfilename: name of POV file to export;
     :param float threshold: local contrast threshold (maximal brightness
         difference in 2x2 pixels area), above which geometry switch
-        from smooth №3 to sharp №1.
+        from smooth №3 to sharp №1;
+    :param bool exact: whether to output all the digits Python may provide, or
+        use reasonable output precision.
 
     """
 
@@ -114,25 +129,22 @@ def list2pov(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
         ║ src functions ║
         ╚═══════════════╝ """
 
-    def _pixel(x: int | float, y: int | float) -> list[int | float]:
+    def _pixel(x: float, y: float) -> list[float]:
         """Getting whole pixel from image list, force repeat edge
         instead of out of range. Returns list[channel,] for pixel(x, y)."""
 
-        cx = min((X - 1), max(0, int(x)))
-        cy = min((Y - 1), max(0, int(y)))
-        pixelvalue = image3d[cy][cx]
-        return pixelvalue
+        return image3d[min((Y - 1), max(0, int(y)))][min((X - 1), max(0, int(x)))]
 
-    def _src_lum(x: int | float, y: int | float) -> float:
+    def _src_lum(x: float, y: float) -> float:
         """Returns brightness of pixel(x, y), multiplied by opacity if exists, normalized to 0..1 range."""
 
         if Z == 1:  # L
             l = _pixel(x, y)[0]
-            return l / maxcolors
+            return l / maxcolors  # normalizing value to 0..1.0
         if Z == 2:  # LA, multiply L by A. A = 0 is transparent, a = maxcolors is opaque
             l, a = _pixel(x, y)
-            la = l * a / maxcolors
-            return la / maxcolors
+            la = l * a / maxcolors  # normalizing product to 0..maxcolors
+            return la / maxcolors  # normalizing product to 0..1.0
         if Z == 3:  # RGB
             r, g, b = _pixel(x, y)
             l = 0.298936021293775 * r + 0.587043074451121 * g + 0.114020904255103 * b
@@ -140,8 +152,8 @@ def list2pov(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
         if Z > 3:  # RGBA, multiply calculated L by A.
             r, g, b, a = _pixel(x, y)
             l = 0.298936021293775 * r + 0.587043074451121 * g + 0.114020904255103 * b
-            la = l * a / maxcolors
-            return la / maxcolors
+            la = l * a / maxcolors  # normalizing product to 0..maxcolors
+            return la / maxcolors  # normalizing product to 0..1.0
 
     def _src_lum_blin(x: float, y: float) -> float:
         """Based on _src_lum above, but returns bilinearly interpolated brightness of pixel(x, y)."""
@@ -164,7 +176,23 @@ def list2pov(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
         ║ Writing POV file ║
         ╚══════════════════╝ """
 
-    resultfile = open(resultfilename, 'w')
+    """ Float output rounding and precision.
+    When excessive precision used, POV-Ray produces unexplained
+    transparent defects with antialiasing "Jitter=Off".
+    Maximal precision for Python float normally is
+    sys.float_info.dig = 15
+    For this module X and Y precision is based on that both
+    X pixels and Y pixels must fit 1.0 unit;
+    Z precision based on that for 16-bit images 7 digits is enough. """
+
+    if exact:
+        PRECISION_X = PRECISION_Y = PRECISION_Z = f'{float_info.dig}f'
+    else:
+        PRECISION_X = f'{max(4, len(str(X)) + 2)}f'
+        PRECISION_Y = f'{max(4, len(str(Y)) + 2)}f'
+        PRECISION_Z = '7f'
+
+    resultfile = open(resultfilename, 'w')  # noqa: SIM115
 
     """ ╒════════════╕
         │ POV header │
@@ -192,8 +220,8 @@ def list2pov(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
                 '  since it affects inside vector as well.',
                 '  Remember to #declare values BEFORE #include file if you want include',
                 '  to detect these values exist and stop declaring them on its own!\n\n',
-                f'Source image properties:\nWidth {X} px;\nHeight {Y} px;\nColors per channel: {maxcolors + 1}\n\n',
-                f'Threshold applied during geometry switch: {threshold}\n\n',
+                f'Source image properties:\nWidth {X} px (precision used is {PRECISION_X});\nHeight {Y} px (precision used is {PRECISION_Y});\nColors per channel: {maxcolors + 1} (precision used is {PRECISION_Z}).\n\n',
+                f'Threshold applied to geometry mask switch: {threshold}\n\n',
                 '  File automatically generated by',
                 f'  {f"{__name__}".rpartition(".")[2]} v. {__version__} at {strftime("%d %b %Y %H:%M:%S")}',
                 '  developed by Ilya Razmanov aka Ilyich the Toad',
@@ -208,7 +236,7 @@ def list2pov(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
         └────────────────────────────┘ """
 
     resultfile.write(
-        '\n'.join(
+        '\n'.join(  # noqa: FLY002
             [
                 '#version 3.7;\n',
                 '#ifndef (Main)  // Include check 1\n',
@@ -248,7 +276,7 @@ def list2pov(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
         │ Global thething transform │
         └───────────────────────────┘ """
     resultfile.write(
-        '\n'.join(
+        '\n'.join(  # noqa: FLY002
             [
                 '\n/*  Global thething transform',
                 'It is highly recommended to transform final boxedthing here and not in the end',
@@ -361,10 +389,6 @@ def list2pov(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
         """Recalculate source y to result y."""
         return XY_RESCALE * (y + shift + Y_OFFSET)
 
-    # ↓ Float output precision. Max for Python double is supposed to be 16, however
-    #   for 16-bit images 7 is enough.
-    PRECISION = '7f'
-
     # ↓ Opening mesh object "thething"
     resultfile.write('\n#declare thething = mesh {')
 
@@ -424,9 +448,9 @@ def list2pov(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
                         pyramid.extend(
                             [
                                 '\n  triangle{',
-                                f'<{f"{_x_out(x, 0):.{PRECISION}}".rstrip("0").rstrip(".")}, {f"{_y_out(y, 0):.{PRECISION}}".rstrip("0").rstrip(".")}, Map({f"{v1:.{PRECISION}}".rstrip("0").rstrip(".")})>',
-                                f'<{f"{_x_out(x, 1):.{PRECISION}}".rstrip("0").rstrip(".")}, {f"{_y_out(y, 0):.{PRECISION}}".rstrip("0").rstrip(".")}, Map({f"{v2:.{PRECISION}}".rstrip("0").rstrip(".")})>',
-                                f'<{f"{_x_out(x, 0):.{PRECISION}}".rstrip("0").rstrip(".")}, {f"{_y_out(y, 1):.{PRECISION}}".rstrip("0").rstrip(".")}, Map({f"{v4:.{PRECISION}}".rstrip("0").rstrip(".")})>',
+                                f'<{f"{_x_out(x, 0):.{PRECISION_X}}".rstrip("0").rstrip(".")}, {f"{_y_out(y, 0):.{PRECISION_Y}}".rstrip("0").rstrip(".")}, Map({f"{v1:.{PRECISION_Z}}".rstrip("0").rstrip(".")})>',
+                                f'<{f"{_x_out(x, 1):.{PRECISION_X}}".rstrip("0").rstrip(".")}, {f"{_y_out(y, 0):.{PRECISION_Y}}".rstrip("0").rstrip(".")}, Map({f"{v2:.{PRECISION_Z}}".rstrip("0").rstrip(".")})>',
+                                f'<{f"{_x_out(x, 0):.{PRECISION_X}}".rstrip("0").rstrip(".")}, {f"{_y_out(y, 1):.{PRECISION_Y}}".rstrip("0").rstrip(".")}, Map({f"{v4:.{PRECISION_Z}}".rstrip("0").rstrip(".")})>',
                                 '}',
                             ]
                         )
@@ -436,9 +460,9 @@ def list2pov(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
                         pyramid.extend(
                             [
                                 '\n  triangle{',
-                                f'<{f"{_x_out(x, 1):.{PRECISION}}".rstrip("0").rstrip(".")}, {f"{_y_out(y, 0):.{PRECISION}}".rstrip("0").rstrip(".")}, Map({f"{v2:.{PRECISION}}".rstrip("0").rstrip(".")})>',
-                                f'<{f"{_x_out(x, 1):.{PRECISION}}".rstrip("0").rstrip(".")}, {f"{_y_out(y, 1):.{PRECISION}}".rstrip("0").rstrip(".")}, Map({f"{v3:.{PRECISION}}".rstrip("0").rstrip(".")})>',
-                                f'<{f"{_x_out(x, 0):.{PRECISION}}".rstrip("0").rstrip(".")}, {f"{_y_out(y, 1):.{PRECISION}}".rstrip("0").rstrip(".")}, Map({f"{v4:.{PRECISION}}".rstrip("0").rstrip(".")})>',
+                                f'<{f"{_x_out(x, 1):.{PRECISION_X}}".rstrip("0").rstrip(".")}, {f"{_y_out(y, 0):.{PRECISION_Y}}".rstrip("0").rstrip(".")}, Map({f"{v2:.{PRECISION_Z}}".rstrip("0").rstrip(".")})>',
+                                f'<{f"{_x_out(x, 1):.{PRECISION_X}}".rstrip("0").rstrip(".")}, {f"{_y_out(y, 1):.{PRECISION_Y}}".rstrip("0").rstrip(".")}, Map({f"{v3:.{PRECISION_Z}}".rstrip("0").rstrip(".")})>',
+                                f'<{f"{_x_out(x, 0):.{PRECISION_X}}".rstrip("0").rstrip(".")}, {f"{_y_out(y, 1):.{PRECISION_Y}}".rstrip("0").rstrip(".")}, Map({f"{v4:.{PRECISION_Z}}".rstrip("0").rstrip(".")})>',
                                 '}',
                             ]
                         )
@@ -449,9 +473,9 @@ def list2pov(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
                         pyramid.extend(
                             [
                                 '\n  triangle{',
-                                f'<{f"{_x_out(x, 0):.{PRECISION}}".rstrip("0").rstrip(".")}, {f"{_y_out(y, 0):.{PRECISION}}".rstrip("0").rstrip(".")}, Map({f"{v1:.{PRECISION}}".rstrip("0").rstrip(".")})>',
-                                f'<{f"{_x_out(x, 1):.{PRECISION}}".rstrip("0").rstrip(".")}, {f"{_y_out(y, 0):.{PRECISION}}".rstrip("0").rstrip(".")}, Map({f"{v2:.{PRECISION}}".rstrip("0").rstrip(".")})>',
-                                f'<{f"{_x_out(x, 1):.{PRECISION}}".rstrip("0").rstrip(".")}, {f"{_y_out(y, 1):.{PRECISION}}".rstrip("0").rstrip(".")}, Map({f"{v3:.{PRECISION}}".rstrip("0").rstrip(".")})>',
+                                f'<{f"{_x_out(x, 0):.{PRECISION_X}}".rstrip("0").rstrip(".")}, {f"{_y_out(y, 0):.{PRECISION_Y}}".rstrip("0").rstrip(".")}, Map({f"{v1:.{PRECISION_Z}}".rstrip("0").rstrip(".")})>',
+                                f'<{f"{_x_out(x, 1):.{PRECISION_X}}".rstrip("0").rstrip(".")}, {f"{_y_out(y, 0):.{PRECISION_Y}}".rstrip("0").rstrip(".")}, Map({f"{v2:.{PRECISION_Z}}".rstrip("0").rstrip(".")})>',
+                                f'<{f"{_x_out(x, 1):.{PRECISION_X}}".rstrip("0").rstrip(".")}, {f"{_y_out(y, 1):.{PRECISION_Y}}".rstrip("0").rstrip(".")}, Map({f"{v3:.{PRECISION_Z}}".rstrip("0").rstrip(".")})>',
                                 '}',
                             ]
                         )
@@ -461,9 +485,9 @@ def list2pov(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
                         pyramid.extend(
                             [
                                 '\n  triangle{',
-                                f'<{f"{_x_out(x, 0):.{PRECISION}}".rstrip("0").rstrip(".")}, {f"{_y_out(y, 0):.{PRECISION}}".rstrip("0").rstrip(".")}, Map({f"{v1:.{PRECISION}}".rstrip("0").rstrip(".")})>',
-                                f'<{f"{_x_out(x, 1):.{PRECISION}}".rstrip("0").rstrip(".")}, {f"{_y_out(y, 1):.{PRECISION}}".rstrip("0").rstrip(".")}, Map({f"{v3:.{PRECISION}}".rstrip("0").rstrip(".")})>',
-                                f'<{f"{_x_out(x, 0):.{PRECISION}}".rstrip("0").rstrip(".")}, {f"{_y_out(y, 1):.{PRECISION}}".rstrip("0").rstrip(".")}, Map({f"{v4:.{PRECISION}}".rstrip("0").rstrip(".")})>',
+                                f'<{f"{_x_out(x, 0):.{PRECISION_X}}".rstrip("0").rstrip(".")}, {f"{_y_out(y, 0):.{PRECISION_Y}}".rstrip("0").rstrip(".")}, Map({f"{v1:.{PRECISION_Z}}".rstrip("0").rstrip(".")})>',
+                                f'<{f"{_x_out(x, 1):.{PRECISION_X}}".rstrip("0").rstrip(".")}, {f"{_y_out(y, 1):.{PRECISION_Y}}".rstrip("0").rstrip(".")}, Map({f"{v3:.{PRECISION_Z}}".rstrip("0").rstrip(".")})>',
+                                f'<{f"{_x_out(x, 0):.{PRECISION_X}}".rstrip("0").rstrip(".")}, {f"{_y_out(y, 1):.{PRECISION_Y}}".rstrip("0").rstrip(".")}, Map({f"{v4:.{PRECISION_Z}}".rstrip("0").rstrip(".")})>',
                                 '}',
                             ]
                         )
@@ -488,9 +512,9 @@ def list2pov(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
                     pyramid.extend(
                         [
                             '\n  triangle{',
-                            f'<{f"{_x_out(x, 0):.{PRECISION}}".rstrip("0").rstrip(".")}, {f"{_y_out(y, 0):.{PRECISION}}".rstrip("0").rstrip(".")}, Map({f"{v1:.{PRECISION}}".rstrip("0").rstrip(".")})>',
-                            f'<{f"{_x_out(x, 1):.{PRECISION}}".rstrip("0").rstrip(".")}, {f"{_y_out(y, 0):.{PRECISION}}".rstrip("0").rstrip(".")}, Map({f"{v2:.{PRECISION}}".rstrip("0").rstrip(".")})>',
-                            f'<{f"{_x_out(x, 0.5):.{PRECISION}}".rstrip("0").rstrip(".")}, {f"{_y_out(y, 0.5):.{PRECISION}}".rstrip("0").rstrip(".")}, Map({f"{v0:.{PRECISION}}".rstrip("0").rstrip(".")})>',
+                            f'<{f"{_x_out(x, 0):.{PRECISION_X}}".rstrip("0").rstrip(".")}, {f"{_y_out(y, 0):.{PRECISION_Y}}".rstrip("0").rstrip(".")}, Map({f"{v1:.{PRECISION_Z}}".rstrip("0").rstrip(".")})>',
+                            f'<{f"{_x_out(x, 1):.{PRECISION_X}}".rstrip("0").rstrip(".")}, {f"{_y_out(y, 0):.{PRECISION_Y}}".rstrip("0").rstrip(".")}, Map({f"{v2:.{PRECISION_Z}}".rstrip("0").rstrip(".")})>',
+                            f'<{f"{_x_out(x, 0.5):.{PRECISION_X}}".rstrip("0").rstrip(".")}, {f"{_y_out(y, 0.5):.{PRECISION_Y}}".rstrip("0").rstrip(".")}, Map({f"{v0:.{PRECISION_Z}}".rstrip("0").rstrip(".")})>',
                             '}',
                         ]
                     )
@@ -500,9 +524,9 @@ def list2pov(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
                     pyramid.extend(
                         [
                             '\n  triangle{',
-                            f'<{f"{_x_out(x, 1):.{PRECISION}}".rstrip("0").rstrip(".")}, {f"{_y_out(y, 0):.{PRECISION}}".rstrip("0").rstrip(".")}, Map({f"{v2:.{PRECISION}}".rstrip("0").rstrip(".")})>',
-                            f'<{f"{_x_out(x, 1):.{PRECISION}}".rstrip("0").rstrip(".")}, {f"{_y_out(y, 1):.{PRECISION}}".rstrip("0").rstrip(".")}, Map({f"{v3:.{PRECISION}}".rstrip("0").rstrip(".")})>',
-                            f'<{f"{_x_out(x, 0.5):.{PRECISION}}".rstrip("0").rstrip(".")}, {f"{_y_out(y, 0.5):.{PRECISION}}".rstrip("0").rstrip(".")}, Map({f"{v0:.{PRECISION}}".rstrip("0").rstrip(".")})>',
+                            f'<{f"{_x_out(x, 1):.{PRECISION_X}}".rstrip("0").rstrip(".")}, {f"{_y_out(y, 0):.{PRECISION_Y}}".rstrip("0").rstrip(".")}, Map({f"{v2:.{PRECISION_Z}}".rstrip("0").rstrip(".")})>',
+                            f'<{f"{_x_out(x, 1):.{PRECISION_X}}".rstrip("0").rstrip(".")}, {f"{_y_out(y, 1):.{PRECISION_Y}}".rstrip("0").rstrip(".")}, Map({f"{v3:.{PRECISION_Z}}".rstrip("0").rstrip(".")})>',
+                            f'<{f"{_x_out(x, 0.5):.{PRECISION_X}}".rstrip("0").rstrip(".")}, {f"{_y_out(y, 0.5):.{PRECISION_Y}}".rstrip("0").rstrip(".")}, Map({f"{v0:.{PRECISION_Z}}".rstrip("0").rstrip(".")})>',
                             '}',
                         ]
                     )
@@ -512,9 +536,9 @@ def list2pov(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
                     pyramid.extend(
                         [
                             '\n  triangle{',
-                            f'<{f"{_x_out(x, 1):.{PRECISION}}".rstrip("0").rstrip(".")}, {f"{_y_out(y, 1):.{PRECISION}}".rstrip("0").rstrip(".")}, Map({f"{v3:.{PRECISION}}".rstrip("0").rstrip(".")})>',
-                            f'<{f"{_x_out(x, 0):.{PRECISION}}".rstrip("0").rstrip(".")}, {f"{_y_out(y, 1):.{PRECISION}}".rstrip("0").rstrip(".")}, Map({f"{v4:.{PRECISION}}".rstrip("0").rstrip(".")})>',
-                            f'<{f"{_x_out(x, 0.5):.{PRECISION}}".rstrip("0").rstrip(".")}, {f"{_y_out(y, 0.5):.{PRECISION}}".rstrip("0").rstrip(".")}, Map({f"{v0:.{PRECISION}}".rstrip("0").rstrip(".")})>',
+                            f'<{f"{_x_out(x, 1):.{PRECISION_X}}".rstrip("0").rstrip(".")}, {f"{_y_out(y, 1):.{PRECISION_Y}}".rstrip("0").rstrip(".")}, Map({f"{v3:.{PRECISION_Z}}".rstrip("0").rstrip(".")})>',
+                            f'<{f"{_x_out(x, 0):.{PRECISION_X}}".rstrip("0").rstrip(".")}, {f"{_y_out(y, 1):.{PRECISION_Y}}".rstrip("0").rstrip(".")}, Map({f"{v4:.{PRECISION_Z}}".rstrip("0").rstrip(".")})>',
+                            f'<{f"{_x_out(x, 0.5):.{PRECISION_X}}".rstrip("0").rstrip(".")}, {f"{_y_out(y, 0.5):.{PRECISION_Y}}".rstrip("0").rstrip(".")}, Map({f"{v0:.{PRECISION_Z}}".rstrip("0").rstrip(".")})>',
                             '}',
                         ]
                     )
@@ -523,9 +547,9 @@ def list2pov(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
                 if (v0 + v1 + v4) > (0.5 / maxcolors):
                     pyramid.extend(
                         [
-                            f'\n  triangle{{<{f"{_x_out(x, 0):.{PRECISION}}".rstrip("0").rstrip(".")}, {f"{_y_out(y, 1):.{PRECISION}}".rstrip("0").rstrip(".")}, Map({f"{v4:.{PRECISION}}".rstrip("0").rstrip(".")})>',
-                            f'<{f"{_x_out(x, 0):.{PRECISION}}".rstrip("0").rstrip(".")}, {f"{_y_out(y, 0):.{PRECISION}}".rstrip("0").rstrip(".")}, Map({f"{v1:.{PRECISION}}".rstrip("0").rstrip(".")})>',
-                            f'<{f"{_x_out(x, 0.5):.{PRECISION}}".rstrip("0").rstrip(".")}, {f"{_y_out(y, 0.5):.{PRECISION}}".rstrip("0").rstrip(".")}, Map({f"{v0:.{PRECISION}}".rstrip("0").rstrip(".")})>',
+                            f'\n  triangle{{<{f"{_x_out(x, 0):.{PRECISION_X}}".rstrip("0").rstrip(".")}, {f"{_y_out(y, 1):.{PRECISION_Y}}".rstrip("0").rstrip(".")}, Map({f"{v4:.{PRECISION_Z}}".rstrip("0").rstrip(".")})>',
+                            f'<{f"{_x_out(x, 0):.{PRECISION_X}}".rstrip("0").rstrip(".")}, {f"{_y_out(y, 0):.{PRECISION_Y}}".rstrip("0").rstrip(".")}, Map({f"{v1:.{PRECISION_Z}}".rstrip("0").rstrip(".")})>',
+                            f'<{f"{_x_out(x, 0.5):.{PRECISION_X}}".rstrip("0").rstrip(".")}, {f"{_y_out(y, 0.5):.{PRECISION_Y}}".rstrip("0").rstrip(".")}, Map({f"{v0:.{PRECISION_Z}}".rstrip("0").rstrip(".")})>',
                             '}',
                         ]
                     )
@@ -545,7 +569,7 @@ def list2pov(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
         '\n'.join(
             [
                 '\n\n  inside_vector vtransform(<0, 0, 1>, thething_transform)\n',
-                f'//  clipped_by {{plane {{-z, {-1.0 / maxcolors:.{PRECISION}}}}}}  // Variant of cropping baseline at minimal color step\n',
+                f'//  clipped_by {{plane {{-z, {-1.0 / maxcolors:.{PRECISION_Z}}}}}}  // Variant of cropping baseline at minimal color step\n',
                 'transform thething_transform\n',
                 '}\n//    Closed thething\n',
             ]
@@ -557,7 +581,7 @@ def list2pov(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
         └────────────────────────────────────┘ """
 
     resultfile.write(
-        '\n'.join(
+        '\n'.join(  # noqa: FLY002
             [
                 '\n#ifndef (Main)  // Include check 3\n',
                 '#declare xy_clip = 1E-7;  // Side clipping for bounding box to remove roundoff artifacts',
@@ -581,8 +605,6 @@ def list2pov(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
 
     # ↓ Close output file
     resultfile.close()
-
-    return None
 
 
 # ↓ Dummy stub for standalone execution attempt

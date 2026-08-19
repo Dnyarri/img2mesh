@@ -51,12 +51,30 @@ Python program for conversion of bitmap heightfield (in PNG or PGM/PPM format) t
 
 ## Installation and Usage
 
-Programs distribution is rather self-contained and is supposed to run right out of the box assuming standard CPython is installed on your system. Program is equipped with minimal GUI, so all you have to do after starting a program is open image file using double-click into dialog or Ctrl+O keys, or bring to life main "File" menu with right-click or Alt+F, then use "Export..." to name 3D file to be created, then wait while program does the job, then open resulting file with suitable 3D software and render the scene.
+Img2mesh is equipped with rather self-explanatory GUI.
 
-> [!NOTE]
-> Since img2mesh 4.28.1.8 mesh geometry changed from *ver. 3* to *4*, which combines different approaches for smooth areas and sharp diagonal transitions.
+Since GUI is rather Photoshop-like when it comes to image zooming, panning etc., you are supposed to quickly forget and miss all the shortcuts and keyboard modifiers, as all the Photoshop users do. Therefore, first thing you'll see once you start img2mesh will be a list of shortcuts for GUI functions. Once you forgot it successfully, you can always refresh your memory by pressing `F1`.
 
-Geometry variants switch depending on local contrast, therefore threshold control is added to GUI. Default threshold setting is based on some experiments but still may need several retries on some objects. *But we keep our experiments going; our main goal surely is public heath* (c) Dr. Zhbach.
+> Quoth Mandarax:
+>
+> Everything gets refreshed with `F5` but human memory. For refreshing human memory `F1` is assigned.
+
+After opening an image, you'll see image preview.
+
+Img2mesh produces height map mesh combining two types of node geometry: №1 for sharp edges and №3 for smooth gradation (obviously, 1+3 gives us current Geometry №4, a combination of the above).
+
+Choice between Geometry №1 and №3 is based on image local contrast (currently on difference between max and min for small window) - for areas with local contrast below user-defined threshold Geometry №3 is used, while №1 is used for a sharper areas.
+
+Current version of img2mesh provides quick preview of the mask between Geometry №3 and Geometry №1 areas. Switching between source image preview and geometry mask is performed by mouse click, or `Space` press:
+
+| Fig. 3. *img2mesh dialog window* |
+| :---: |
+| [![Main img2mesh dialog](https://dnyarri.github.io/imgmesh/gui.png "Main img2mesh dialog")](https://dnyarri.github.io/img2mesh.html) |
+| *Example of mask redraw following threshold changes.* |
+
+With "Auto update" ON, mask preview is updated as you change "Threshold"; with "Auto update" OFF you need pressing "Rebuild mask" manually to update it.
+
+Once you decide that geometry mask select sharp vs. smooth areas just as you want, you may press "File..." button or use a right-click for main menu, and choose appropriate export function.
 
 ### For developers
 

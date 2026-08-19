@@ -21,7 +21,8 @@ Usage
 
 ::
 
-    list2obj.list2obj(image3d, maxcolors, result_file_name, threshold)
+    from list2mesh import list2obj
+    list2obj(image3d, maxcolors, result_file_name, threshold, exact)
 
 where:
 
@@ -30,7 +31,10 @@ where:
   255 for 8 bit and 65535 for 16 bit input;
 - ``result_file_name``: name of OBJ file to export;
 - ``threshold``: local contrast threshold (maximal difference
-  in 2x2 pixels area), above which geometry switch from №3 to №1.
+  in 2x2 pixels area), above which geometry switch from №3 to №1;
+- ``exact``: default ``False`` use reasonable output precision, while
+  ``True`` simply dumps all the digits Python calculated regardless
+  of their actual significance and meaning.
 
 Reference
 ---------
@@ -54,37 +58,42 @@ img2mesh Git repositories: `img2mesh@Github`_, `img2mesh@Gitflic`_.
 
 # History
 # -------
-# 1.0.0.0   Initial production release 14 Apr 2024.
-# 1.9.1.0   Multiple changes lead to whole product update 1 Sep 2024.
+# 1.0.0.0       Initial production release 14 Apr 2024.
+# 1.9.1.0       Multiple changes lead to whole product update 1 Sep 2024.
 #   Versioning set to MAINVERSION.MONTH_since_beginning_of_2024.DAY.subversion
-# 1.13.4.0  Rewritten from standalone img2obj to module list2obj.
-# 3.14.15.1 Mesh geometry completely changed to ver. 3.
-# 3.19.8.1  Clipping zero or transparent pixels.
-# 3.20.1.9  Since pyramid top is exactly in the middle,
+# 1.13.4.0      Rewritten from standalone img2obj to module list2obj.
+# 3.14.15.1     Mesh geometry completely changed to ver. 3.
+# 3.19.8.1      Clipping zero or transparent pixels.
+# 3.20.1.9      Since pyramid top is exactly in the middle,
 #   interpolation replaced with average to speed things up.
 # 3.21.19.19    New mesh geometry ver. 3+, combining ver. 3 and ver. 1,
 #   depending on neighbour differences threshold.
 #   Threshold set ad hoc and needs more experiments.
 # 3.22.3.7  Writing main object changed from .writelines to
-# per pyramid write(''.join(list)), ca. 20% speedup.
+#   per pyramid write(''.join(list)), ca. 20% speedup.
 # 3.23.13.13    All docstrings go to ReST.
 # 3.26.10.10    Pixel reading scheme changed.
 # 3.27.10.10    Turned to per row output to increase buffer.
-# 4.28.1.8  Geometry №4 with clearer rendering and less artifacts.
+# 4.28.1.8      Geometry №4 with clearer rendering and less artifacts.
+# 4.31.17.11    Separate precision for x, y and z.
+#   Default threshold changed, based on usage experience.
+# 4.32.28.18    Option "exact" added for output either formatted
+#   reasonable precision values or all digits as to sys.float_info.dig.
 
 __author__ = 'Ilya Razmanov'
 __copyright__ = '(c) 2024-2026 Ilya Razmanov'
 __credits__ = 'Ilya Razmanov'
 __license__ = 'unlicense'
-__version__ = '4.28.1.8'
+__version__ = '4.32.28.18'  # 28 Aug 2026
 __maintainer__ = 'Ilya Razmanov'
 __email__ = 'ilyarazmanov@gmail.com'
 __status__ = 'Production'
 
+from sys import float_info
 from time import strftime
 
 
-def list2obj(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str, threshold: float = 0.05) -> None:
+def list2obj(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str, threshold: float = 0.03, exact: bool = False) -> None:
     """Convert image (nested list) to Wavefront OBJ triangle mesh file.
 
     :param image3d: image as list of lists of lists of int channel values;
@@ -94,7 +103,9 @@ def list2obj(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
     :param str resultfilename: name of OBJ file to export;
     :param float threshold: local contrast threshold (maximal brightness
         difference in 2x2 pixels area), above which geometry switch
-        from smooth №3 to sharp №1.
+        from smooth №3 to sharp №1;
+    :param bool exact: whether to output all the digits Python may provide, or
+        use reasonable output precision.
 
     """
 
@@ -105,7 +116,7 @@ def list2obj(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
         ║ src functions ║
         ╚═══════════════╝ """
 
-    def _pixel(x: int | float, y: int | float) -> list[int | float]:
+    def _pixel(x: float, y: float) -> list[float]:
         """Getting whole pixel from image list, force repeat edge
         instead of out of range. Returns list[channel,] for pixel(x, y).
 
@@ -116,7 +127,7 @@ def list2obj(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
         pixelvalue = image3d[cy][cx]
         return pixelvalue
 
-    def _src_lum(x: int | float, y: int | float) -> float:
+    def _src_lum(x: float, y: float) -> float:
         """Returns brightness of pixel(x, y), multiplied by opacity if exists, normalized to 0..1 range."""
 
         if Z == 1:  # L
@@ -157,6 +168,15 @@ def list2obj(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
         ║ Writing OBJ file ║
         ╚══════════════════╝ """
 
+    # ↓ Float output precision.
+    #   Maximal precision for Python float normally is
+    #   sys.float_info.dig = 15
+    #   however for 16-bit images 7 is enough.
+    if exact:
+        PRECISION_X = PRECISION_Y = PRECISION_Z = f'{float_info.dig}f'
+    else:
+        PRECISION_X = PRECISION_Y = PRECISION_Z = '7f'
+
     # ↓ Global positioning and scaling to tweak.
     X_OFFSET = -0.5 * (X - 1.0)  # To be added BEFORE rescaling to center object.
     Y_OFFSET = -0.5 * (Y - 1.0)  # To be added BEFORE rescaling to center object
@@ -170,12 +190,8 @@ def list2obj(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
         """Recalculate source y to result y."""
         return XY_RESCALE * (y + shift + Y_OFFSET)
 
-    # ↓ Float output precision. Max for Python double is supposed to be 16, however
-    #   for 16-bit images 7 is enough.
-    PRECISION = '7f'
-
     # ↓ Opening output file.
-    resultfile = open(resultfilename, 'w')
+    resultfile = open(resultfilename, 'w')  # noqa: SIM115
 
     """ ╒════════════╕
         │ OBJ header │
@@ -219,18 +235,18 @@ def list2obj(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
                     if (v1 + v2 + v4) > (0.5 / maxcolors):  # triangle 1-2-4
                         pyramid.extend(
                             [
-                                f'v {f"{_x_out(x, 0):.{PRECISION}}".rstrip("0").rstrip(".")} {f"{_y_out(y, 0):.{PRECISION}}".rstrip("0").rstrip(".")} {f"{v1:.{PRECISION}}".rstrip("0").rstrip(".")}\n',
-                                f'v {f"{_x_out(x, 1):.{PRECISION}}".rstrip("0").rstrip(".")} {f"{_y_out(y, 0):.{PRECISION}}".rstrip("0").rstrip(".")} {f"{v2:.{PRECISION}}".rstrip("0").rstrip(".")}\n',
-                                f'v {f"{_x_out(x, 0):.{PRECISION}}".rstrip("0").rstrip(".")} {f"{_y_out(y, 1):.{PRECISION}}".rstrip("0").rstrip(".")} {f"{v4:.{PRECISION}}".rstrip("0").rstrip(".")}\n',
+                                f'v {f"{_x_out(x, 0):.{PRECISION_X}}".rstrip("0").rstrip(".")} {f"{_y_out(y, 0):.{PRECISION_Y}}".rstrip("0").rstrip(".")} {f"{v1:.{PRECISION_Z}}".rstrip("0").rstrip(".")}\n',
+                                f'v {f"{_x_out(x, 1):.{PRECISION_X}}".rstrip("0").rstrip(".")} {f"{_y_out(y, 0):.{PRECISION_Y}}".rstrip("0").rstrip(".")} {f"{v2:.{PRECISION_Z}}".rstrip("0").rstrip(".")}\n',
+                                f'v {f"{_x_out(x, 0):.{PRECISION_X}}".rstrip("0").rstrip(".")} {f"{_y_out(y, 1):.{PRECISION_Y}}".rstrip("0").rstrip(".")} {f"{v4:.{PRECISION_Z}}".rstrip("0").rstrip(".")}\n',
                                 'f -3 -2 -1\n',
                             ]
                         )  # ↑ triangle 1-2-4
                     if (v2 + v3 + v4) > (0.5 / maxcolors):  # triangle 2-3-4
                         pyramid.extend(
                             [
-                                f'v {f"{_x_out(x, 1):.{PRECISION}}".rstrip("0").rstrip(".")} {f"{_y_out(y, 0):.{PRECISION}}".rstrip("0").rstrip(".")} {f"{v2:.{PRECISION}}".rstrip("0").rstrip(".")}\n',
-                                f'v {f"{_x_out(x, 1):.{PRECISION}}".rstrip("0").rstrip(".")} {f"{_y_out(y, 1):.{PRECISION}}".rstrip("0").rstrip(".")} {f"{v3:.{PRECISION}}".rstrip("0").rstrip(".")}\n',
-                                f'v {f"{_x_out(x, 0):.{PRECISION}}".rstrip("0").rstrip(".")} {f"{_y_out(y, 1):.{PRECISION}}".rstrip("0").rstrip(".")} {f"{v4:.{PRECISION}}".rstrip("0").rstrip(".")}\n',
+                                f'v {f"{_x_out(x, 1):.{PRECISION_X}}".rstrip("0").rstrip(".")} {f"{_y_out(y, 0):.{PRECISION_Y}}".rstrip("0").rstrip(".")} {f"{v2:.{PRECISION_Z}}".rstrip("0").rstrip(".")}\n',
+                                f'v {f"{_x_out(x, 1):.{PRECISION_X}}".rstrip("0").rstrip(".")} {f"{_y_out(y, 1):.{PRECISION_Y}}".rstrip("0").rstrip(".")} {f"{v3:.{PRECISION_Z}}".rstrip("0").rstrip(".")}\n',
+                                f'v {f"{_x_out(x, 0):.{PRECISION_X}}".rstrip("0").rstrip(".")} {f"{_y_out(y, 1):.{PRECISION_Y}}".rstrip("0").rstrip(".")} {f"{v4:.{PRECISION_Z}}".rstrip("0").rstrip(".")}\n',
                                 'f -3 -2 -1\n',
                             ]
                         )  # ↑ triangle 2-3-4
@@ -239,18 +255,18 @@ def list2obj(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
                     if (v1 + v2 + v3) > (0.5 / maxcolors):  # triangle 1-2-3
                         pyramid.extend(
                             [
-                                f'v {f"{_x_out(x, 0):.{PRECISION}}".rstrip("0").rstrip(".")} {f"{_y_out(y, 0):.{PRECISION}}".rstrip("0").rstrip(".")} {f"{v1:.{PRECISION}}".rstrip("0").rstrip(".")}\n',
-                                f'v {f"{_x_out(x, 1):.{PRECISION}}".rstrip("0").rstrip(".")} {f"{_y_out(y, 0):.{PRECISION}}".rstrip("0").rstrip(".")} {f"{v2:.{PRECISION}}".rstrip("0").rstrip(".")}\n',
-                                f'v {f"{_x_out(x, 1):.{PRECISION}}".rstrip("0").rstrip(".")} {f"{_y_out(y, 1):.{PRECISION}}".rstrip("0").rstrip(".")} {f"{v3:.{PRECISION}}".rstrip("0").rstrip(".")}\n',
+                                f'v {f"{_x_out(x, 0):.{PRECISION_X}}".rstrip("0").rstrip(".")} {f"{_y_out(y, 0):.{PRECISION_Y}}".rstrip("0").rstrip(".")} {f"{v1:.{PRECISION_Z}}".rstrip("0").rstrip(".")}\n',
+                                f'v {f"{_x_out(x, 1):.{PRECISION_X}}".rstrip("0").rstrip(".")} {f"{_y_out(y, 0):.{PRECISION_Y}}".rstrip("0").rstrip(".")} {f"{v2:.{PRECISION_Z}}".rstrip("0").rstrip(".")}\n',
+                                f'v {f"{_x_out(x, 1):.{PRECISION_X}}".rstrip("0").rstrip(".")} {f"{_y_out(y, 1):.{PRECISION_Y}}".rstrip("0").rstrip(".")} {f"{v3:.{PRECISION_Z}}".rstrip("0").rstrip(".")}\n',
                                 'f -3 -2 -1\n',
                             ]
                         )  # ↑ triangle 1-2-3
                     if (v1 + v3 + v4) > (0.5 / maxcolors):  # triangle 1-3-4
                         pyramid.extend(
                             [
-                                f'v {f"{_x_out(x, 0):.{PRECISION}}".rstrip("0").rstrip(".")} {f"{_y_out(y, 0):.{PRECISION}}".rstrip("0").rstrip(".")} {f"{v1:.{PRECISION}}".rstrip("0").rstrip(".")}\n',
-                                f'v {f"{_x_out(x, 1):.{PRECISION}}".rstrip("0").rstrip(".")} {f"{_y_out(y, 1):.{PRECISION}}".rstrip("0").rstrip(".")} {f"{v3:.{PRECISION}}".rstrip("0").rstrip(".")}\n',
-                                f'v {f"{_x_out(x, 0):.{PRECISION}}".rstrip("0").rstrip(".")} {f"{_y_out(y, 1):.{PRECISION}}".rstrip("0").rstrip(".")} {f"{v4:.{PRECISION}}".rstrip("0").rstrip(".")}\n',
+                                f'v {f"{_x_out(x, 0):.{PRECISION_X}}".rstrip("0").rstrip(".")} {f"{_y_out(y, 0):.{PRECISION_Y}}".rstrip("0").rstrip(".")} {f"{v1:.{PRECISION_Z}}".rstrip("0").rstrip(".")}\n',
+                                f'v {f"{_x_out(x, 1):.{PRECISION_X}}".rstrip("0").rstrip(".")} {f"{_y_out(y, 1):.{PRECISION_Y}}".rstrip("0").rstrip(".")} {f"{v3:.{PRECISION_Z}}".rstrip("0").rstrip(".")}\n',
+                                f'v {f"{_x_out(x, 0):.{PRECISION_X}}".rstrip("0").rstrip(".")} {f"{_y_out(y, 1):.{PRECISION_Y}}".rstrip("0").rstrip(".")} {f"{v4:.{PRECISION_Z}}".rstrip("0").rstrip(".")}\n',
                                 'f -3 -2 -1\n',
                             ]
                         )  # ↑ triangle 1-3-4
@@ -261,36 +277,36 @@ def list2obj(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
                 if (v1 + v2 + v0) > (0.5 / maxcolors):  # triangle 1-2-0
                     pyramid.extend(
                         [
-                            f'v {f"{_x_out(x, 0):.{PRECISION}}".rstrip("0").rstrip(".")} {f"{_y_out(y, 0):.{PRECISION}}".rstrip("0").rstrip(".")} {f"{v1:.{PRECISION}}".rstrip("0").rstrip(".")}\n',
-                            f'v {f"{_x_out(x, 1):.{PRECISION}}".rstrip("0").rstrip(".")} {f"{_y_out(y, 0):.{PRECISION}}".rstrip("0").rstrip(".")} {f"{v2:.{PRECISION}}".rstrip("0").rstrip(".")}\n',
-                            f'v {f"{_x_out(x, 0.5):.{PRECISION}}".rstrip("0").rstrip(".")} {f"{_y_out(y, 0.5):.{PRECISION}}".rstrip("0").rstrip(".")} {f"{v0:.{PRECISION}}".rstrip("0").rstrip(".")}\n',
+                            f'v {f"{_x_out(x, 0):.{PRECISION_X}}".rstrip("0").rstrip(".")} {f"{_y_out(y, 0):.{PRECISION_Y}}".rstrip("0").rstrip(".")} {f"{v1:.{PRECISION_Z}}".rstrip("0").rstrip(".")}\n',
+                            f'v {f"{_x_out(x, 1):.{PRECISION_X}}".rstrip("0").rstrip(".")} {f"{_y_out(y, 0):.{PRECISION_Y}}".rstrip("0").rstrip(".")} {f"{v2:.{PRECISION_Z}}".rstrip("0").rstrip(".")}\n',
+                            f'v {f"{_x_out(x, 0.5):.{PRECISION_X}}".rstrip("0").rstrip(".")} {f"{_y_out(y, 0.5):.{PRECISION_Y}}".rstrip("0").rstrip(".")} {f"{v0:.{PRECISION_Z}}".rstrip("0").rstrip(".")}\n',
                             'f -3 -2 -1\n',
                         ]
                     )  # ↑ triangle 1-2-0
                 if (v0 + v2 + v3) > (0.5 / maxcolors):  # triangle 2-3-0
                     pyramid.extend(
                         [
-                            f'v {f"{_x_out(x, 1):.{PRECISION}}".rstrip("0").rstrip(".")} {f"{_y_out(y, 0):.{PRECISION}}".rstrip("0").rstrip(".")} {f"{v2:.{PRECISION}}".rstrip("0").rstrip(".")}\n',
-                            f'v {f"{_x_out(x, 1):.{PRECISION}}".rstrip("0").rstrip(".")} {f"{_y_out(y, 1):.{PRECISION}}".rstrip("0").rstrip(".")} {f"{v3:.{PRECISION}}".rstrip("0").rstrip(".")}\n',
-                            f'v {f"{_x_out(x, 0.5):.{PRECISION}}".rstrip("0").rstrip(".")} {f"{_y_out(y, 0.5):.{PRECISION}}".rstrip("0").rstrip(".")} {f"{v0:.{PRECISION}}".rstrip("0").rstrip(".")}\n',
+                            f'v {f"{_x_out(x, 1):.{PRECISION_X}}".rstrip("0").rstrip(".")} {f"{_y_out(y, 0):.{PRECISION_Y}}".rstrip("0").rstrip(".")} {f"{v2:.{PRECISION_Z}}".rstrip("0").rstrip(".")}\n',
+                            f'v {f"{_x_out(x, 1):.{PRECISION_X}}".rstrip("0").rstrip(".")} {f"{_y_out(y, 1):.{PRECISION_Y}}".rstrip("0").rstrip(".")} {f"{v3:.{PRECISION_Z}}".rstrip("0").rstrip(".")}\n',
+                            f'v {f"{_x_out(x, 0.5):.{PRECISION_X}}".rstrip("0").rstrip(".")} {f"{_y_out(y, 0.5):.{PRECISION_Y}}".rstrip("0").rstrip(".")} {f"{v0:.{PRECISION_Z}}".rstrip("0").rstrip(".")}\n',
                             'f -3 -2 -1\n',
                         ]
                     )  # ↑ triangle 2-3-0
                 if (v0 + v3 + v4) > (0.5 / maxcolors):  # triangle 3-4-0
                     pyramid.extend(
                         [
-                            f'v {f"{_x_out(x, 1):.{PRECISION}}".rstrip("0").rstrip(".")} {f"{_y_out(y, 1):.{PRECISION}}".rstrip("0").rstrip(".")} {f"{v3:.{PRECISION}}".rstrip("0").rstrip(".")}\n',
-                            f'v {f"{_x_out(x, 0):.{PRECISION}}".rstrip("0").rstrip(".")} {f"{_y_out(y, 1):.{PRECISION}}".rstrip("0").rstrip(".")} {f"{v4:.{PRECISION}}".rstrip("0").rstrip(".")}\n',
-                            f'v {f"{_x_out(x, 0.5):.{PRECISION}}".rstrip("0").rstrip(".")} {f"{_y_out(y, 0.5):.{PRECISION}}".rstrip("0").rstrip(".")} {f"{v0:.{PRECISION}}".rstrip("0").rstrip(".")}\n',
+                            f'v {f"{_x_out(x, 1):.{PRECISION_X}}".rstrip("0").rstrip(".")} {f"{_y_out(y, 1):.{PRECISION_Y}}".rstrip("0").rstrip(".")} {f"{v3:.{PRECISION_Z}}".rstrip("0").rstrip(".")}\n',
+                            f'v {f"{_x_out(x, 0):.{PRECISION_X}}".rstrip("0").rstrip(".")} {f"{_y_out(y, 1):.{PRECISION_Y}}".rstrip("0").rstrip(".")} {f"{v4:.{PRECISION_Z}}".rstrip("0").rstrip(".")}\n',
+                            f'v {f"{_x_out(x, 0.5):.{PRECISION_X}}".rstrip("0").rstrip(".")} {f"{_y_out(y, 0.5):.{PRECISION_Y}}".rstrip("0").rstrip(".")} {f"{v0:.{PRECISION_Z}}".rstrip("0").rstrip(".")}\n',
                             'f -3 -2 -1\n',
                         ]
                     )  # ↑ triangle 3-4-0
                 if (v0 + v1 + v4) > (0.5 / maxcolors):  # triangle 4-1-0
                     pyramid.extend(
                         [
-                            f'v {f"{_x_out(x, 0):.{PRECISION}}".rstrip("0").rstrip(".")} {f"{_y_out(y, 1):.{PRECISION}}".rstrip("0").rstrip(".")} {f"{v4:.{PRECISION}}".rstrip("0").rstrip(".")}\n',
-                            f'v {f"{_x_out(x, 0):.{PRECISION}}".rstrip("0").rstrip(".")} {f"{_y_out(y, 0):.{PRECISION}}".rstrip("0").rstrip(".")} {f"{v1:.{PRECISION}}".rstrip("0").rstrip(".")}\n',
-                            f'v {f"{_x_out(x, 0.5):.{PRECISION}}".rstrip("0").rstrip(".")} {f"{_y_out(y, 0.5):.{PRECISION}}".rstrip("0").rstrip(".")} {f"{v0:.{PRECISION}}".rstrip("0").rstrip(".")}\n',
+                            f'v {f"{_x_out(x, 0):.{PRECISION_X}}".rstrip("0").rstrip(".")} {f"{_y_out(y, 1):.{PRECISION_Y}}".rstrip("0").rstrip(".")} {f"{v4:.{PRECISION_Z}}".rstrip("0").rstrip(".")}\n',
+                            f'v {f"{_x_out(x, 0):.{PRECISION_X}}".rstrip("0").rstrip(".")} {f"{_y_out(y, 0):.{PRECISION_Y}}".rstrip("0").rstrip(".")} {f"{v1:.{PRECISION_Z}}".rstrip("0").rstrip(".")}\n',
+                            f'v {f"{_x_out(x, 0.5):.{PRECISION_X}}".rstrip("0").rstrip(".")} {f"{_y_out(y, 0.5):.{PRECISION_Y}}".rstrip("0").rstrip(".")} {f"{v0:.{PRECISION_Z}}".rstrip("0").rstrip(".")}\n',
                             'f -3 -2 -1\n',
                         ]
                     )  # ↑ triangle 4-1-0
@@ -306,8 +322,6 @@ def list2obj(image3d: list[list[list[int]]], maxcolors: int, resultfilename: str
 
     # ↓ Closing output file.
     resultfile.close()
-
-    return None
 
 
 # ↓ Dummy stub for standalone execution attempt

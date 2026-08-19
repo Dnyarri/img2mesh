@@ -72,17 +72,13 @@ __author__ = 'Ilya Razmanov'
 __copyright__ = '(c) 2023-2026 Ilya Razmanov'
 __credits__ = 'Ilya Razmanov'
 __license__ = 'unlicense'
-__version__ = '4.27.20.16'
+__version__ = '4.32.19.9'  # 19 Aug 2026
 __maintainer__ = 'Ilya Razmanov'
 __email__ = 'ilyarazmanov@gmail.com'
 __status__ = 'Production'
+__all__ = ['list2dxf', 'list2obj', 'list2pov', 'list2stl']
 
 from .list2dxf import list2dxf
 from .list2obj import list2obj
 from .list2pov import list2pov
 from .list2stl import list2stl
-
-list2pov = list2pov
-list2obj = list2obj
-list2stl = list2stl
-list2dxf = list2dxf
