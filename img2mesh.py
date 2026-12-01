@@ -13,7 +13,8 @@ History
 
 2.13.13.2   Previous version of img2mesh GUI replaced with completely new
 joint (PyPNG, PyPNM) ➔ (list2pov, list2obj, list2stl, list2dxf)
-program with the same name.
+program with the same name. Versioning is
+MAINVERSION.MONTH_since_beginning_of_2024.DAY.subversion
 
 3.14.16.1   list2mesh components upgraded to version 3 with improved geometry.
 
@@ -24,6 +25,9 @@ program with the same name.
 3.23.4.23   Validation was inevitably added to threshold input.
 
 4.32.28.18  Absolutely new version of img2mesh GUI with threshold mask preview.
+
+4.36.1.1    Multithreading added to mask preview generation, allowing real time
+preview for bigger images.
 
 ----
 Main site: `The Toad's Slimy Mudhole`_
@@ -46,11 +50,12 @@ __author__ = 'Ilya Razmanov'
 __copyright__ = '(c) 2026 Ilya Razmanov'
 __credits__ = 'Ilya Razmanov'
 __license__ = 'unlicense'
-__version__ = '4.32.28.18'  # 28 Aug 2026
+__version__ = '4.36.1.1'  # 1 Dec 2026
 __maintainer__ = 'Ilya Razmanov'
 __email__ = 'ilyarazmanov@gmail.com'
 __status__ = 'Production'
 
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from pathlib import Path
 from time import ctime  # Used to show file info only
@@ -487,11 +492,10 @@ def filter(image_in: list[list[list[int]]]) -> list[list[float]]:
             la = l * a / maxcolors
             return la / maxcolors
 
-    v1 = v2 = v3 = v4 = 0.0
     # ↓ Now building mask image
-    mask_image = []
-    for y in range(Y):
+    def _row(y):
         row = []
+        v1 = v2 = v3 = v4 = 0.0
         for x in range(X):
             if x > 0:
                 v1 = v2  # Reusing previous pixel read results
@@ -506,7 +510,11 @@ def filter(image_in: list[list[list[int]]]) -> list[list[float]]:
             # ↓ Calculating local contrast as (max - min)
             mask_pixel = max(v1, v2, v3, v4) - min(v1, v2, v3, v4)
             row.append(mask_pixel)
-        mask_image.append(row)
+        return row
+
+    with ThreadPoolExecutor() as row_executor:
+        merge = row_executor.map(_row, range(Y))
+    mask_image = tuple(merge)
 
     return mask_image
 
